@@ -392,6 +392,10 @@ impl<'a> TableProvider<'a> for &'a Tables {
         self.load_table(self.cmap_state())
     }
 
+    fn cmpt(&self) -> Result<tables::cmpt::Cmpt<'a>, ReadError> {
+        self.load_table(self.cmpt_state())
+    }
+
     fn dmap(&self) -> Result<tables::cmap::Dmap<'a>, ReadError> {
         self.load_table(self.dmap_state())
     }
