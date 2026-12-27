@@ -25,6 +25,7 @@ struct PerTableData<T> {
     cpal: T,
     /// Character to glyph mapping table.
     cmap: T,
+    cmpt: T,
     /// CVT variations table.
     cvar: T,
     /// Control value table.
@@ -148,6 +149,7 @@ impl<T> PerTableData<T> {
         f(Tag::new(b"COLR"), &mut self.colr);
         f(Tag::new(b"CPAL"), &mut self.cpal);
         f(Tag::new(b"cmap"), &mut self.cmap);
+        f(Tag::new(b"CMPT"), &mut self.cmpt);
         f(Tag::new(b"cvar"), &mut self.cvar);
         f(Tag::new(b"cvt "), &mut self.cvt);
         f(Tag::new(b"DMAP"), &mut self.dmap);
@@ -249,6 +251,10 @@ trait TableDataProvider<'a> where Self: 'a {
 
     fn cmap(&self) -> Option<TableState<'a>> {
         self.table_state(Tag::new(b"cmap"), &self.tables().cmap)
+    }
+
+    fn cmpt(&self) -> Option<TableState<'a>> {
+        self.table_state(Tag::new(b"CMPT"), &self.tables().cmpt)
     }
 
     fn cvar(&self) -> Option<TableState<'a>> {
@@ -617,6 +623,19 @@ impl Tables {
             TableSource::None => None,
             TableSource::Blob(blob) => blob.cmap(),
             TableSource::Function(func) => func.cmap(),
+        }
+    }
+
+    /// Experimental zero-copy `CMPT` character map table data.
+    pub fn cmpt_data(&self) -> Option<&'_ [u8]> {
+        self.cmpt_state().map(|state| state.data)
+    }
+
+    fn cmpt_state(&self) -> Option<TableState<'_>> {
+        match &self.0 {
+            TableSource::None => None,
+            TableSource::Blob(blob) => blob.cmpt(),
+            TableSource::Function(func) => func.cmpt(),
         }
     }
 
