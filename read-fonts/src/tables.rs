@@ -23,6 +23,7 @@ pub mod cblc;
 pub mod cff;
 pub mod cff2;
 pub mod cmap;
+pub mod cmpt;
 pub mod colr;
 pub mod cpal;
 pub mod cvar;

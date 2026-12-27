@@ -16,6 +16,7 @@ use crate::ps::cff::CffFontRef;
 use crate::tables::{
     cbdt::Cbdt,
     cblc::Cblc,
+    cmpt::Cmpt,
     colr::Colr,
     cpal::Cpal,
     ebdt::Ebdt,
@@ -154,6 +155,16 @@ pub(crate) struct VorgTable<'a>(pub(crate) Option<Vorg<'a>>);
 impl<'a> VorgTable<'a> {
     pub(crate) fn read(tables: &impl TableProvider<'a>) -> Self {
         Self(tables.vorg().ok())
+    }
+}
+
+/// Experimental zero-copy `CMPT` character map table.
+#[derive(Clone, Default, Yokeable)]
+pub(crate) struct CmptTable<'a>(pub(crate) Option<Cmpt<'a>>);
+
+impl<'a> CmptTable<'a> {
+    pub(crate) fn read(tables: &impl TableProvider<'a>) -> Self {
+        Self(tables.cmpt().ok())
     }
 }
 

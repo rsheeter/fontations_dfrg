@@ -74,6 +74,12 @@ impl<'a> Charmap<'a> {
         }
     }
 
+    /// Returns the validated zero-copy `CMPT` character map table, if present.
+    #[inline]
+    pub fn cmpt(&self) -> Option<&'a crate::tables::cmpt::Cmpt<'a>> {
+        self.font.cmpt()
+    }
+
     /// Returns whether this font has a selected Unicode mapping.
     ///
     /// For Type 1 fonts, this requires a nonempty glyph-name-derived map.

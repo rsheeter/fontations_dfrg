@@ -60,8 +60,8 @@ use crate::{
 use alloc::{boxed::Box, sync::Arc};
 pub(crate) use cache::ColrTables;
 use cache::{
-    CbdtTables, Cff2Font, CffFont, CpalTable, EbdtTables, GlyfLoca, GvarTable, HvarTable,
-    MetricsTable, SbixTable, TableCache, VorgTable, VvarTable,
+    CbdtTables, Cff2Font, CffFont, CmptTable, CpalTable, EbdtTables, GlyfLoca, GvarTable,
+    HvarTable, MetricsTable, SbixTable, TableCache, VorgTable, VvarTable,
 };
 use core::{
     any::Any,
@@ -289,6 +289,12 @@ impl Font {
     /// Returns the font's character mappings.
     pub fn charmap(&self) -> Charmap<'_> {
         Charmap::new(self)
+    }
+
+    /// Returns the validated zero-copy `CMPT` character map table, if present.
+    #[inline]
+    pub fn cmpt(&self) -> Option<&crate::tables::cmpt::Cmpt<'_>> {
+        self.shared().cmpt()
     }
 
     /// Returns the metrics describing the font as a whole, at this
@@ -1247,6 +1253,19 @@ impl SharedFont {
         self.sfnt().map(|sfnt| &sfnt.tables)
     }
 
+    /// Returns the validated `CMPT` table, parsed once for the font.
+    #[inline]
+    pub(super) fn cmpt(&self) -> Option<&crate::tables::cmpt::Cmpt<'_>> {
+        let sfnt = self.sfnt()?;
+        sfnt.cmpt
+            .get_or_init(|| {
+                TableCache::read(sfnt.tables.clone(), |tables| CmptTable::read(&tables))
+            })
+            .get()
+            .0
+            .as_ref()
+    }
+
     /// Returns the selected character maps, parsed once for the font.
     pub(super) fn unicode_charmap(&self) -> Option<&SfntUnicodeCharmap<'_>> {
         let sfnt = self.sfnt()?;
@@ -1666,6 +1685,8 @@ pub(super) struct SfntCaches {
     vorg: Once<TableCache<VorgTable<'static>>>,
     // Selected Unicode cmap subtables and their encoding metadata.
     charmap: Once<TableCache<SfntUnicodeCharmap<'static>>>,
+    // Validated zero-copy `CMPT` table, when present.
+    cmpt: Once<TableCache<CmptTable<'static>>>,
     // Only clients selecting a charmap pay for the dense record array.
     encodings: Once<Box<TableCache<EncodingTables<'static>>>>,
 }
@@ -1694,6 +1715,7 @@ impl SfntCaches {
             ebdt: Once::new(),
             vorg: Once::new(),
             charmap: Once::new(),
+            cmpt: Once::new(),
             encodings: Once::new(),
         }
     }
