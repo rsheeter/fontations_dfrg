@@ -90,6 +90,8 @@ struct PerTableData<T> {
     loca_extended: T,
     /// Language tag table.
     ltag: T,
+    /// Experimental zero-copy layout accelerator table.
+    lytx: T,
     /// Mathematical typesetting table.
     math: T,
     /// Maximum profile table.
@@ -182,6 +184,7 @@ impl<T> PerTableData<T> {
         f(Tag::new(b"loca"), &mut self.loca);
         f(Tag::new(b"LOCA"), &mut self.loca_extended);
         f(Tag::new(b"ltag"), &mut self.ltag);
+        f(Tag::new(b"LYTX"), &mut self.lytx);
         f(Tag::new(b"MATH"), &mut self.math);
         f(Tag::new(b"maxp"), &mut self.maxp);
         f(Tag::new(b"MAXP"), &mut self.maxp_extended);
@@ -383,6 +386,10 @@ trait TableDataProvider<'a> where Self: 'a {
 
     fn ltag(&self) -> Option<TableState<'a>> {
         self.table_state(Tag::new(b"ltag"), &self.tables().ltag)
+    }
+
+    fn lytx(&self) -> Option<TableState<'a>> {
+        self.table_state(Tag::new(b"LYTX"), &self.tables().lytx)
     }
 
     fn math(&self) -> Option<TableState<'a>> {
@@ -1116,6 +1123,19 @@ impl Tables {
             TableSource::None => None,
             TableSource::Blob(blob) => blob.ltag(),
             TableSource::Function(func) => func.ltag(),
+        }
+    }
+
+    /// Experimental zero-copy `LYTX` layout accelerator table data.
+    pub fn lytx_data(&self) -> Option<&'_ [u8]> {
+        self.lytx_state().map(|state| state.data)
+    }
+
+    fn lytx_state(&self) -> Option<TableState<'_>> {
+        match &self.0 {
+            TableSource::None => None,
+            TableSource::Blob(blob) => blob.lytx(),
+            TableSource::Function(func) => func.lytx(),
         }
     }
 

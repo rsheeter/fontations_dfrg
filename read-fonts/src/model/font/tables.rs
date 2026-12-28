@@ -420,6 +420,10 @@ impl<'a> TableProvider<'a> for &'a Tables {
         self.load_table(self.ltag_state())
     }
 
+    fn lytx(&self) -> Result<tables::lytx::Lytx<'a>, ReadError> {
+        self.load_table(self.lytx_state())
+    }
+
     fn ankr(&self) -> Result<tables::ankr::Ankr<'a>, ReadError> {
         self.load_table(self.ankr_state())
     }

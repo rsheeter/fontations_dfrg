@@ -311,6 +311,11 @@ pub trait TableProvider<'a> {
         self.expect_table()
     }
 
+    /// Reads the experimental `LYTX` zero-copy layout accelerator table.
+    fn lytx(&self) -> Result<tables::lytx::Lytx<'a>, ReadError> {
+        self.expect_table()
+    }
+
     /// Reads the `DMAP` table (ISO/IEC 14496-22:2026).
     fn dmap(&self) -> Result<tables::cmap::Dmap<'a>, ReadError> {
         self.expect_table()

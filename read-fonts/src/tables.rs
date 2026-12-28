@@ -49,6 +49,7 @@ pub mod kerx;
 pub mod layout;
 pub mod loca;
 pub mod ltag;
+pub mod lytx;
 pub mod math;
 pub mod maxp;
 pub mod meta;
