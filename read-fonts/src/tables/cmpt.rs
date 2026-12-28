@@ -55,6 +55,9 @@ impl CmptFormat {
 /// Validated zero-copy `CMPT` table.
 #[derive(Clone, Debug, Yokeable)]
 pub struct Cmpt<'a> {
+    /// Optional direct-indexed LE `u16` prefix (`256` B for `Flat128FastU16`,
+    /// `512` B for `Flat256IndexedRange`, empty otherwise), checked before enum dispatch.
+    flat_prefix: &'a [u8],
     inner: CmptInner<'a>,
 }
 
@@ -150,7 +153,13 @@ impl<'a> FontRead<'a> for Cmpt<'a> {
             }
         };
 
-        Ok(Self { inner })
+        let flat_prefix: &'a [u8] = match &inner {
+            CmptInner::Flat128FastU16(t) => &t.flat_ascii[..],
+            CmptInner::Flat256IndexedRange(t) => &t.flat_page0[..],
+            _ => &[],
+        };
+
+        Ok(Self { flat_prefix, inner })
     }
 }
 
@@ -172,14 +181,26 @@ impl<'a> Cmpt<'a> {
     /// Maps a Unicode codepoint to its nominal glyph ID.
     ///
     /// Glyph ID 0 (`NOTDEF`) is treated as unmapped (`None`).
-    #[inline]
+    #[inline(always)]
     pub fn map_codepoint(&self, codepoint: u32) -> Option<GlyphId> {
+        let off = (codepoint as usize).wrapping_mul(2);
+        if let Some(pair) = self.flat_prefix.get(off..off + 2) {
+            let gid = u32::from(u16::from_le_bytes([pair[0], pair[1]]));
+            return (gid != 0).then(|| GlyphId::new(gid));
+        }
+        self.map_codepoint_inner(codepoint)
+    }
+
+    #[inline]
+    fn map_codepoint_inner(&self, codepoint: u32) -> Option<GlyphId> {
         let gid = match &self.inner {
             CmptInner::FastU16(trie) | CmptInner::SmallU16(trie) => u32::from(trie.get32(codepoint)),
             CmptInner::FastU32(trie) | CmptInner::SmallU32(trie) => trie.get32(codepoint),
             CmptInner::IndexedRange(table) => return table.map_codepoint(codepoint),
-            CmptInner::Flat128FastU16(table) => u32::from(table.get_u16(codepoint)),
-            CmptInner::Flat256IndexedRange(table) => return table.map_codepoint(codepoint),
+            CmptInner::Flat128FastU16(table) => u32::from(table.trie.get32(codepoint)),
+            CmptInner::Flat256IndexedRange(table) => {
+                return table.map_codepoint_non_page0(codepoint)
+            }
         };
         (gid != 0).then(|| GlyphId::new(gid))
     }
@@ -411,7 +432,7 @@ impl<'a> Flat128FastU16Table<'a> {
         Ok(Self { flat_ascii, trie })
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn get_u16(&self, codepoint: u32) -> u16 {
         if codepoint < 128 {
             let off = (codepoint as usize) * 2;
@@ -600,7 +621,7 @@ impl<'a> Flat256IndexedRangeTable<'a> {
     }
 
     /// Maps a Unicode codepoint to its nominal glyph ID.
-    #[inline]
+    #[inline(always)]
     pub fn map_codepoint(&self, codepoint: u32) -> Option<GlyphId> {
         if codepoint < 256 {
             let off = (codepoint as usize) * 2;
@@ -610,6 +631,11 @@ impl<'a> Flat256IndexedRangeTable<'a> {
             ]));
             return (gid != 0).then(|| GlyphId::new(gid));
         }
+        self.map_codepoint_non_page0(codepoint)
+    }
+
+    #[inline(never)]
+    fn map_codepoint_non_page0(&self, codepoint: u32) -> Option<GlyphId> {
         let (mut lo, mut hi) = if codepoint < 0x10000 {
             let page_idx = ((codepoint >> 8) - 1) as usize;
             (self.bmp_dir(page_idx), self.bmp_dir(page_idx + 1))
