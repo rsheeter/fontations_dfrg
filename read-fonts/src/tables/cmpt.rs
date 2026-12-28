@@ -178,6 +178,13 @@ impl<'a> Cmpt<'a> {
         }
     }
 
+    /// Returns the direct-indexed little-endian `u16` prefix slice (`256` B for
+    /// `Flat128FastU16`, `512` B for `Flat256IndexedRange`, empty otherwise).
+    #[inline]
+    pub fn flat_prefix(&self) -> &'a [u8] {
+        self.flat_prefix
+    }
+
     /// Maps a Unicode codepoint to its nominal glyph ID.
     ///
     /// Glyph ID 0 (`NOTDEF`) is treated as unmapped (`None`).
