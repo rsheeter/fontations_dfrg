@@ -26,6 +26,8 @@ struct PerTableData<T> {
     /// Character to glyph mapping table.
     cmap: T,
     cmpt: T,
+    fmtx: T,
+    fcmx: T,
     /// CVT variations table.
     cvar: T,
     /// Control value table.
@@ -150,6 +152,8 @@ impl<T> PerTableData<T> {
         f(Tag::new(b"CPAL"), &mut self.cpal);
         f(Tag::new(b"cmap"), &mut self.cmap);
         f(Tag::new(b"CMPT"), &mut self.cmpt);
+        f(Tag::new(b"FMTX"), &mut self.fmtx);
+        f(Tag::new(b"FCMX"), &mut self.fcmx);
         f(Tag::new(b"cvar"), &mut self.cvar);
         f(Tag::new(b"cvt "), &mut self.cvt);
         f(Tag::new(b"DMAP"), &mut self.dmap);
@@ -255,6 +259,14 @@ trait TableDataProvider<'a> where Self: 'a {
 
     fn cmpt(&self) -> Option<TableState<'a>> {
         self.table_state(Tag::new(b"CMPT"), &self.tables().cmpt)
+    }
+
+    fn fmtx(&self) -> Option<TableState<'a>> {
+        self.table_state(Tag::new(b"FMTX"), &self.tables().fmtx)
+    }
+
+    fn fcmx(&self) -> Option<TableState<'a>> {
+        self.table_state(Tag::new(b"FCMX"), &self.tables().fcmx)
     }
 
     fn cvar(&self) -> Option<TableState<'a>> {
@@ -636,6 +648,32 @@ impl Tables {
             TableSource::None => None,
             TableSource::Blob(blob) => blob.cmpt(),
             TableSource::Function(func) => func.cmpt(),
+        }
+    }
+
+    /// Experimental zero-copy `FMTX` flat horizontal metrics table data.
+    pub fn fmtx_data(&self) -> Option<&'_ [u8]> {
+        self.fmtx_state().map(|state| state.data)
+    }
+
+    fn fmtx_state(&self) -> Option<TableState<'_>> {
+        match &self.0 {
+            TableSource::None => None,
+            TableSource::Blob(blob) => blob.fmtx(),
+            TableSource::Function(func) => func.fmtx(),
+        }
+    }
+
+    /// Experimental zero-copy `FCMX` fused flat cmap + metrics + GDEF table data.
+    pub fn fcmx_data(&self) -> Option<&'_ [u8]> {
+        self.fcmx_state().map(|state| state.data)
+    }
+
+    fn fcmx_state(&self) -> Option<TableState<'_>> {
+        match &self.0 {
+            TableSource::None => None,
+            TableSource::Blob(blob) => blob.fcmx(),
+            TableSource::Function(func) => func.fcmx(),
         }
     }
 
