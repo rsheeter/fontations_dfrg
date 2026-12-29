@@ -21,11 +21,15 @@ pub const LYTX_MAGIC: u32 = 0x4C59_5458;
 pub const LYTX_VERSION: u16 = 1;
 /// Table version 2 supported by this reader (adds zero-copy subtable aux + flat coverages).
 pub const LYTX_VERSION_2: u16 = 2;
+/// Table version 3 supported by this reader (adds native-LE fast subtable descriptors + compact LE coverages).
+pub const LYTX_VERSION_3: u16 = 3;
 
 /// Byte length of the fixed `LYTX` v1 header (8-byte aligned).
 pub const LYTX_HEADER_LEN: usize = 48;
 /// Byte length of the fixed `LYTX` v2 header (8-byte aligned).
 pub const LYTX_HEADER_V2_LEN: usize = 64;
+/// Byte length of the fixed `LYTX` v3 header (8-byte aligned).
+pub const LYTX_HEADER_V3_LEN: usize = 72;
 
 /// Header flag: `GDEF` glyph properties and/or mark sets are present.
 pub const LYTX_FLAG_HAS_GDEF: u16 = 1 << 0;
@@ -37,6 +41,8 @@ pub const LYTX_FLAG_HAS_GPOS_DIGESTS: u16 = 1 << 2;
 pub const LYTX_FLAG_HAS_CLASS_DEFS: u16 = 1 << 3;
 /// Header flag (v2): zero-copy subtable auxiliary data and flat primary coverages are present.
 pub const LYTX_FLAG_HAS_SUBTABLE_V2: u16 = 1 << 4;
+/// Header flag (v3): native little-endian fast subtable descriptors are present.
+pub const LYTX_FLAG_HAS_FAST_SUBTABLES_V3: u16 = 1 << 5;
 
 const LYTX_ALL_FLAGS_V1: u16 = LYTX_FLAG_HAS_GDEF
     | LYTX_FLAG_HAS_GSUB_DIGESTS
@@ -44,6 +50,7 @@ const LYTX_ALL_FLAGS_V1: u16 = LYTX_FLAG_HAS_GDEF
     | LYTX_FLAG_HAS_CLASS_DEFS;
 
 const LYTX_ALL_FLAGS_V2: u16 = LYTX_ALL_FLAGS_V1 | LYTX_FLAG_HAS_SUBTABLE_V2;
+const LYTX_ALL_FLAGS_V3: u16 = LYTX_ALL_FLAGS_V2 | LYTX_FLAG_HAS_FAST_SUBTABLES_V3;
 
 /// `gdef_flags` bit 0: font has a `GDEF` glyph class definition table.
 pub const LYTX_GDEF_FLAG_HAS_GLYPH_CLASSES: u32 = 1 << 0;
@@ -75,11 +82,53 @@ pub const BAKED_CLASS_DEF_ENTRY_LEN: usize = 16;
 pub const BAKED_SUBTABLE_AUX_LEN: usize = 16;
 /// Byte length of one `BakedCoverageEntry` record (8-byte aligned).
 pub const BAKED_COVERAGE_ENTRY_LEN: usize = 16;
+/// Byte length of one `BakedFastSubtable` record (8-byte aligned).
+pub const BAKED_FAST_SUBTABLE_LEN: usize = 32;
 
 /// `BakedCoverageEntry::kind`: flat little-endian `u16` coverage index array (`0xFFFF` = uncovered).
 pub const LYTX_COVERAGE_KIND_FLAT16: u8 = 1;
 /// `BakedCoverageEntry::kind`: 1-bit-per-glyph membership bitmap (for binary-membership coverages).
 pub const LYTX_COVERAGE_KIND_BITMAP: u8 = 2;
+/// `BakedCoverageEntry::kind` (v3): sorted little-endian `[u16]` glyph ID list (`span` = count).
+pub const LYTX_COVERAGE_KIND_LIST16: u8 = 3;
+/// `BakedCoverageEntry::kind` (v3): sorted little-endian `(start: u16, end: u16, start_cov_idx: u16)` ranges (`span` = range count).
+pub const LYTX_COVERAGE_KIND_RANGE16: u8 = 4;
+
+/// `BakedFastSubtable::kind`: fall back to `LYTX` v2 / raw OpenType subtable execution.
+pub const FAST_KIND_FALLBACK: u8 = 0;
+/// `SingleSubstFormat1`: `aux0 = delta as u32`.
+pub const FAST_KIND_SINGLE_SUBST1: u8 = 1;
+/// `SingleSubstFormat2`: `aux0 = payload_off` (`[u16]` LE), `aux1 = count`.
+pub const FAST_KIND_SINGLE_SUBST2: u8 = 2;
+/// `MultipleSubstFormat1`: `aux0 = seq_offsets_start`, `aux1 = seq_offsets_len`, `aux2 = subtable_base_off`.
+pub const FAST_KIND_MULTIPLE_SUBST1: u8 = 3;
+/// `LigatureSubstFormat1`: `aux0 = lig_offsets_start`, `aux1 = lig_offsets_len`, `aux2 = subtable_base_off`.
+pub const FAST_KIND_LIGATURE_SUBST1: u8 = 4;
+/// `ReverseChainSingleSubstFormat1`: `a = back_count`, `b = look_count`, `c = subst_count`,
+/// `aux0 = cov_indices_off` (`[u16]` LE of `back + look`), `aux1 = subst_off` (`[u16]` LE).
+pub const FAST_KIND_REVERSE_CHAIN_SUBST1: u8 = 5;
+/// `SinglePosFormat1` (no device/var tables): `a = value_format`, `b = x_pos`, `c = y_pos`, `d = x_adv`, `aux0 = y_adv`.
+pub const FAST_KIND_SINGLE_POS1: u8 = 6;
+/// `SinglePosFormat2` (no device/var tables): `a = value_format`, `b = stride_i16s`, `aux0 = payload_off`, `aux1 = count`.
+pub const FAST_KIND_SINGLE_POS2: u8 = 7;
+/// `PairPosFormat1` kerning-only: `aux0 = pair_set_index_off` (`[(start: u32, len: u16, pad: u16)]`),
+/// `aux1 = pair_records_off` (`[(second_gid: u16, x_adv: i16)]`), `aux2 = pair_set_count`.
+pub const FAST_KIND_PAIR_KERN1: u8 = 8;
+/// `PairPosFormat2` kerning-only: `a = class_def_0`, `b = class_def_1`, `c = class1_count`, `d = class2_count`, `aux0 = matrix_off` (`[i16]` LE).
+pub const FAST_KIND_PAIR_KERN2: u8 = 9;
+/// `SequenceContextFormat2` / `ChainedSequenceContextFormat2`: `flags = chained_bit`,
+/// `a = class_def_0`, `b = class_def_1`, `c = class_def_2`, `aux0 = rule_sets_start`, `aux1 = rule_sets_len`, `aux2 = subtable_base_off`.
+pub const FAST_KIND_CHAIN_CONTEXT2: u8 = 10;
+/// `SequenceContextFormat3` / `ChainedSequenceContextFormat3`: `flags = chained_bit`,
+/// `a = back_count`, `b = input_after_first_count`, `c = look_count`, `d = records_count`,
+/// `aux0 = cov_indices_off` (`[u16]` LE of `back + input_after_first + look`), `aux1 = records_off_in_list_data`.
+pub const FAST_KIND_CHAIN_CONTEXT3: u8 = 11;
+/// `MarkBasePosFormat1`: `c = class_count`, `d = base_cov`, `aux0 = subtable_base_off`, `aux1 = mark_array_off`, `aux2 = base_array_off`.
+pub const FAST_KIND_MARK_BASE_POS1: u8 = 12;
+/// `MarkMarkPosFormat1`: `c = class_count`, `d = mark2_cov`, `aux0 = subtable_base_off`, `aux1 = mark1_array_off`, `aux2 = mark2_array_off`.
+pub const FAST_KIND_MARK_MARK_POS1: u8 = 13;
+/// `CursivePosFormat1`: `aux0 = subtable_base_off`, `aux1 = anchors_start`, `aux2 = anchors_len`.
+pub const FAST_KIND_CURSIVE_POS1: u8 = 14;
 
 /// Sentinel index meaning "none / not baked" for `u16` indices in `BakedSubtableAux`.
 pub const LYTX_NO_INDEX: u16 = u16::MAX;
@@ -198,6 +247,23 @@ pub struct BakedSubtableAux {
 }
 
 /// Zero-copy flat primary `Coverage` array view from `LYTX` v2 Section 5.
+/// Native little-endian 32-byte fast subtable descriptor from `LYTX` v3 Section 6.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BakedFastSubtable {
+    pub kind: u8,
+    pub flags: u8,
+    pub primary_cov: u16,
+    pub a: u16,
+    pub b: u16,
+    pub c: u16,
+    pub d: u16,
+    pub aux0: u32,
+    pub aux1: u32,
+    pub aux2: u32,
+    pub aux3: u32,
+}
+
+/// Zero-copy flat or compact native-LE `Coverage` view from `LYTX` v2/v3 Section 5.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BakedCoverage<'a> {
     /// Flat little-endian `u16` coverage indices starting at `start_gid` (`0xFFFF` = uncovered).
@@ -208,10 +274,14 @@ pub enum BakedCoverage<'a> {
         span: u32,
         bytes: &'a [u8],
     },
+    /// Sorted little-endian `[u16]` glyph ID list (`count = bytes.len() / 2`).
+    List16 { bytes: &'a [u8] },
+    /// Sorted little-endian `(start: u16, end: u16, start_cov_idx: u16)` ranges (`count = bytes.len() / 6`).
+    Range16 { bytes: &'a [u8] },
 }
 
 impl<'a> BakedCoverage<'a> {
-    /// Returns the coverage index of `gid` in `O(1)` (1 load).
+    /// Returns the coverage index of `gid`.
     /// For `Bitmap`, returns `Some(0)` if covered (matching `CoverageCache::Binary`).
     #[inline(always)]
     pub fn get(&self, gid: u32) -> Option<u32> {
@@ -235,10 +305,79 @@ impl<'a> BakedCoverage<'a> {
                 let byte = *bytes.get((idx >> 3) as usize)?;
                 ((byte & (1u8 << (idx & 7))) != 0).then_some(0)
             }
+            Self::List16 { bytes } => {
+                let target = u16::try_from(gid).ok()?;
+                let count = bytes.len() / 2;
+                if count <= 8 {
+                    let mut i = 0;
+                    while i < count {
+                        let off = i * 2;
+                        let g = u16::from_le_bytes([bytes[off], bytes[off + 1]]);
+                        if g >= target {
+                            return (g == target).then_some(i as u32);
+                        }
+                        i += 1;
+                    }
+                    return None;
+                }
+                let mut lo = 0usize;
+                let mut hi = count;
+                while lo < hi {
+                    let mid = lo + ((hi - lo) >> 1);
+                    let off = mid * 2;
+                    let g = u16::from_le_bytes([bytes[off], bytes[off + 1]]);
+                    if g < target {
+                        lo = mid + 1;
+                    } else if g > target {
+                        hi = mid;
+                    } else {
+                        return Some(mid as u32);
+                    }
+                }
+                None
+            }
+            Self::Range16 { bytes } => {
+                let target = u16::try_from(gid).ok()?;
+                let count = bytes.len() / 6;
+                if count <= 4 {
+                    let mut i = 0;
+                    while i < count {
+                        let off = i * 6;
+                        let start = u16::from_le_bytes([bytes[off], bytes[off + 1]]);
+                        if target < start {
+                            return None;
+                        }
+                        let end = u16::from_le_bytes([bytes[off + 2], bytes[off + 3]]);
+                        if target <= end {
+                            let start_cov = u16::from_le_bytes([bytes[off + 4], bytes[off + 5]]);
+                            return Some(u32::from(start_cov) + u32::from(target - start));
+                        }
+                        i += 1;
+                    }
+                    return None;
+                }
+                let mut lo = 0usize;
+                let mut hi = count;
+                while lo < hi {
+                    let mid = lo + ((hi - lo) >> 1);
+                    let off = mid * 6;
+                    let start = u16::from_le_bytes([bytes[off], bytes[off + 1]]);
+                    let end = u16::from_le_bytes([bytes[off + 2], bytes[off + 3]]);
+                    if target < start {
+                        hi = mid;
+                    } else if target > end {
+                        lo = mid + 1;
+                    } else {
+                        let start_cov = u16::from_le_bytes([bytes[off + 4], bytes[off + 5]]);
+                        return Some(u32::from(start_cov) + u32::from(target - start));
+                    }
+                }
+                None
+            }
         }
     }
 
-    /// Returns whether `gid` is covered in `O(1)`.
+    /// Returns whether `gid` is covered.
     #[inline(always)]
     pub fn covers(&self, gid: u32) -> bool {
         self.get(gid).is_some()
@@ -273,6 +412,9 @@ pub struct Lytx<'a> {
     flat_cov_entries_bytes: Option<&'a [u8]>,
     flat_cov_count: u32,
     flat_cov_data_bytes: Option<&'a [u8]>,
+    gsub_fast_bytes: Option<&'a [u8]>,
+    gpos_fast_bytes: Option<&'a [u8]>,
+    fast_payload_bytes: Option<&'a [u8]>,
 }
 
 impl TopLevelTable for Lytx<'_> {
@@ -302,16 +444,18 @@ impl<'a> FontRead<'a> for Lytx<'a> {
         let header_len = match version {
             LYTX_VERSION => LYTX_HEADER_LEN,
             LYTX_VERSION_2 => LYTX_HEADER_V2_LEN,
+            LYTX_VERSION_3 => LYTX_HEADER_V3_LEN,
             _ => return Err(ReadError::InvalidFormat(i64::from(version))),
         };
         if bytes.len() < header_len {
             return Err(ReadError::OutOfBounds);
         }
         let flags = read_u16_le(bytes, 6)?;
-        let allowed_flags = if version == LYTX_VERSION {
-            LYTX_ALL_FLAGS_V1
-        } else {
-            LYTX_ALL_FLAGS_V2
+        let allowed_flags = match version {
+            LYTX_VERSION => LYTX_ALL_FLAGS_V1,
+            LYTX_VERSION_2 => LYTX_ALL_FLAGS_V2,
+            LYTX_VERSION_3 => LYTX_ALL_FLAGS_V3,
+            _ => unreachable!(),
         };
         if flags & !allowed_flags != 0 {
             return Err(ReadError::MalformedData("LYTX unknown flags"));
@@ -331,7 +475,8 @@ impl<'a> FontRead<'a> for Lytx<'a> {
                 "LYTX reserved header fields must be 0",
             ));
         }
-        let (subtable_aux_off, flat_coverages_off) = if version == LYTX_VERSION_2 {
+        let (subtable_aux_off, flat_coverages_off, fast_subtables_off) = if version >= LYTX_VERSION_2
+        {
             let aux_off = read_u32_le(bytes, 48)? as usize;
             let cov_off = read_u32_le(bytes, 52)? as usize;
             let reserved3 = read_u32_le(bytes, 56)?;
@@ -341,9 +486,21 @@ impl<'a> FontRead<'a> for Lytx<'a> {
                     "LYTX v2 reserved header fields must be 0",
                 ));
             }
-            (aux_off, cov_off)
+            let fast_off = if version >= LYTX_VERSION_3 {
+                let f = read_u32_le(bytes, 64)? as usize;
+                let reserved5 = read_u32_le(bytes, 68)?;
+                if reserved5 != 0 {
+                    return Err(ReadError::MalformedData(
+                        "LYTX v3 reserved header field must be 0",
+                    ));
+                }
+                f
+            } else {
+                0
+            };
+            (aux_off, cov_off, fast_off)
         } else {
-            (0, 0)
+            (0, 0, 0)
         };
 
         // Section 1a: GDEF glyph_props
@@ -542,6 +699,12 @@ impl<'a> FontRead<'a> for Lytx<'a> {
                             .checked_mul(2)
                             .ok_or(ReadError::MalformedData("LYTX flat_cov16 len overflow"))?,
                         LYTX_COVERAGE_KIND_BITMAP => span.div_ceil(8),
+                        LYTX_COVERAGE_KIND_LIST16 if version >= LYTX_VERSION_3 => span
+                            .checked_mul(2)
+                            .ok_or(ReadError::MalformedData("LYTX list16 len overflow"))?,
+                        LYTX_COVERAGE_KIND_RANGE16 if version >= LYTX_VERSION_3 => span
+                            .checked_mul(6)
+                            .ok_or(ReadError::MalformedData("LYTX range16 len overflow"))?,
                         _ => {
                             return Err(ReadError::MalformedData("LYTX flat_cov unknown kind"));
                         }
@@ -561,6 +724,58 @@ impl<'a> FontRead<'a> for Lytx<'a> {
         if (flags & LYTX_FLAG_HAS_SUBTABLE_V2) != 0 && gsub_aux_bytes.is_none() {
             return Err(ReadError::MalformedData(
                 "LYTX HAS_SUBTABLE_V2 set without section",
+            ));
+        }
+
+        // Section 6 (v3): native-LE fast subtable descriptors + payload blob
+        let (gsub_fast_bytes, gpos_fast_bytes, fast_payload_bytes) = if fast_subtables_off != 0 {
+            validate_section_offset_with_header(fast_subtables_off, header_len, bytes.len())?;
+            let gsub_fast_count = read_u32_le(bytes, fast_subtables_off)?;
+            let gpos_fast_count = read_u32_le(bytes, fast_subtables_off + 4)?;
+            let payload_len = read_u32_le(bytes, fast_subtables_off + 8)? as usize;
+            let pad = read_u32_le(bytes, fast_subtables_off + 12)?;
+            if pad != 0 {
+                return Err(ReadError::MalformedData("LYTX fast_subtables pad must be 0"));
+            }
+            if gsub_fast_count != gsub_subtable_count || gpos_fast_count != gpos_subtable_count {
+                return Err(ReadError::MalformedData(
+                    "LYTX fast_subtables counts must match subtable counts",
+                ));
+            }
+            let gsub_len = (gsub_fast_count as usize)
+                .checked_mul(BAKED_FAST_SUBTABLE_LEN)
+                .ok_or(ReadError::MalformedData("LYTX gsub_fast overflow"))?;
+            let gpos_len = (gpos_fast_count as usize)
+                .checked_mul(BAKED_FAST_SUBTABLE_LEN)
+                .ok_or(ReadError::MalformedData("LYTX gpos_fast overflow"))?;
+            let gsub_start = fast_subtables_off
+                .checked_add(16)
+                .ok_or(ReadError::OutOfBounds)?;
+            let gsub_end = gsub_start
+                .checked_add(gsub_len)
+                .ok_or(ReadError::OutOfBounds)?;
+            let gpos_end = gsub_end
+                .checked_add(gpos_len)
+                .ok_or(ReadError::OutOfBounds)?;
+            let payload_end = gpos_end
+                .checked_add(payload_len)
+                .ok_or(ReadError::OutOfBounds)?;
+            let gsub_slice = bytes
+                .get(gsub_start..gsub_end)
+                .ok_or(ReadError::OutOfBounds)?;
+            let gpos_slice = bytes
+                .get(gsub_end..gpos_end)
+                .ok_or(ReadError::OutOfBounds)?;
+            let payload_slice = bytes
+                .get(gpos_end..payload_end)
+                .ok_or(ReadError::OutOfBounds)?;
+            (Some(gsub_slice), Some(gpos_slice), Some(payload_slice))
+        } else {
+            (None, None, None)
+        };
+        if (flags & LYTX_FLAG_HAS_FAST_SUBTABLES_V3) != 0 && gsub_fast_bytes.is_none() {
+            return Err(ReadError::MalformedData(
+                "LYTX HAS_FAST_SUBTABLES_V3 set without section",
             ));
         }
 
@@ -590,6 +805,9 @@ impl<'a> FontRead<'a> for Lytx<'a> {
             flat_cov_entries_bytes,
             flat_cov_count,
             flat_cov_data_bytes,
+            gsub_fast_bytes,
+            gpos_fast_bytes,
+            fast_payload_bytes,
         })
     }
 }
@@ -662,6 +880,15 @@ impl<'a> Lytx<'a> {
             && self.gsub_aux_bytes.is_some()
             && self.gpos_aux_bytes.is_some()
             && self.aux_payload_bytes.is_some()
+    }
+
+    /// Whether `LYTX` v3 native-LE fast subtable descriptors are present.
+    #[inline]
+    pub const fn has_fast_subtables_v3(&self) -> bool {
+        (self.flags & LYTX_FLAG_HAS_FAST_SUBTABLES_V3) != 0
+            && self.gsub_fast_bytes.is_some()
+            && self.gpos_fast_bytes.is_some()
+            && self.fast_payload_bytes.is_some()
     }
 
     /// Prefix-trimmed length of the baked `GDEF` glyph properties array.
@@ -758,6 +985,27 @@ impl<'a> Lytx<'a> {
         } else {
             self.gpos_subtable_count
         }
+    }
+
+    /// Fast inline read of a lookup's 24-byte `SetDigest` masks (first glyph).
+    #[inline(always)]
+    pub fn lookup_digest(&self, is_subst: bool, index: u16) -> Option<[u64; 3]> {
+        let (bytes, count) = if is_subst {
+            (self.gsub_lookups_bytes?, self.gsub_lookup_count)
+        } else {
+            (self.gpos_lookups_bytes?, self.gpos_lookup_count)
+        };
+        let idx = u32::from(index);
+        if idx >= count {
+            return None;
+        }
+        let off = (idx as usize) * BAKED_LOOKUP_LEN;
+        let rec = &bytes[off..off + 24];
+        Some([
+            read_u64_le_unchecked(rec, 0),
+            read_u64_le_unchecked(rec, 8),
+            read_u64_le_unchecked(rec, 16),
+        ])
     }
 
     /// Reads the `BakedLookup` record at `index` for `GSUB` (`is_subst = true`) or `GPOS`.
@@ -1026,8 +1274,59 @@ impl<'a> Lytx<'a> {
                     bytes: data.get(data_offset..end)?,
                 })
             }
+            LYTX_COVERAGE_KIND_LIST16 => {
+                let byte_len = (span as usize).checked_mul(2)?;
+                let end = data_offset.checked_add(byte_len)?;
+                Some(BakedCoverage::List16 {
+                    bytes: data.get(data_offset..end)?,
+                })
+            }
+            LYTX_COVERAGE_KIND_RANGE16 => {
+                let byte_len = (span as usize).checked_mul(6)?;
+                let end = data_offset.checked_add(byte_len)?;
+                Some(BakedCoverage::Range16 {
+                    bytes: data.get(data_offset..end)?,
+                })
+            }
             _ => None,
         }
+    }
+
+    /// Reads the `LYTX` v3 `BakedFastSubtable` record at `index` for `GSUB` or `GPOS`.
+    #[inline(always)]
+    pub fn fast_subtable(&self, is_subst: bool, index: u32) -> Option<BakedFastSubtable> {
+        let (bytes, count) = if is_subst {
+            (self.gsub_fast_bytes?, self.gsub_subtable_count)
+        } else {
+            (self.gpos_fast_bytes?, self.gpos_subtable_count)
+        };
+        if index >= count {
+            return None;
+        }
+        let off = (index as usize) * BAKED_FAST_SUBTABLE_LEN;
+        let rec = &bytes[off..off + BAKED_FAST_SUBTABLE_LEN];
+        Some(BakedFastSubtable {
+            kind: rec[0],
+            flags: rec[1],
+            primary_cov: u16::from_le_bytes([rec[2], rec[3]]),
+            a: u16::from_le_bytes([rec[4], rec[5]]),
+            b: u16::from_le_bytes([rec[6], rec[7]]),
+            c: u16::from_le_bytes([rec[8], rec[9]]),
+            d: u16::from_le_bytes([rec[10], rec[11]]),
+            aux0: u32::from_le_bytes([rec[12], rec[13], rec[14], rec[15]]),
+            aux1: u32::from_le_bytes([rec[16], rec[17], rec[18], rec[19]]),
+            aux2: u32::from_le_bytes([rec[20], rec[21], rec[22], rec[23]]),
+            aux3: u32::from_le_bytes([rec[24], rec[25], rec[26], rec[27]]),
+        })
+    }
+
+    /// Returns a bounds-checked slice from Section 6's native-LE fast subtable payload blob.
+    #[inline(always)]
+    pub fn fast_payload(&self, offset: u32, byte_len: usize) -> Option<&'a [u8]> {
+        let payload = self.fast_payload_bytes?;
+        let start = offset as usize;
+        let end = start.checked_add(byte_len)?;
+        payload.get(start..end)
     }
 }
 
@@ -1443,6 +1742,117 @@ mod tests {
         // Malformed: unknown coverage kind
         let mut bad = buf.clone();
         bad[cov_off as usize + 8 + 12] = 99;
+        assert!(Lytx::read(FontData::new(&bad)).is_err());
+    }
+
+    #[test]
+    fn v3_roundtrip_and_malformed_bounds() {
+        let mut buf = vec![0u8; LYTX_HEADER_V3_LEN];
+        let flags = LYTX_FLAG_HAS_GSUB_DIGESTS
+            | LYTX_FLAG_HAS_SUBTABLE_V2
+            | LYTX_FLAG_HAS_FAST_SUBTABLES_V3;
+        buf[0..4].copy_from_slice(&LYTX_MAGIC.to_le_bytes());
+        buf[4..6].copy_from_slice(&LYTX_VERSION_3.to_le_bytes());
+        buf[6..8].copy_from_slice(&flags.to_le_bytes());
+        buf[8..12].copy_from_slice(&100u32.to_le_bytes());
+
+        // Section 2a: 1 GSUB lookup, 1 subtable
+        pad8(&mut buf);
+        let gsub_off = buf.len() as u32;
+        buf[20..24].copy_from_slice(&gsub_off.to_le_bytes());
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        let mut lk = [0u8; BAKED_LOOKUP_LEN];
+        lk[0..8].copy_from_slice(&0x1234_5678u64.to_le_bytes());
+        lk[56..58].copy_from_slice(&1u16.to_le_bytes());
+        buf.extend_from_slice(&lk);
+        buf.extend_from_slice(&[0u8; BAKED_SUBTABLE_LEN]);
+
+        // Section 4: SubtableAux (1 gsub, 0 gpos, 0 payload)
+        pad8(&mut buf);
+        let aux_off = buf.len() as u32;
+        buf[48..52].copy_from_slice(&aux_off.to_le_bytes());
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&[0u8; BAKED_SUBTABLE_AUX_LEN]);
+
+        // Section 5: List16 ([5, 12, 40]) + Range16 ([(10, 12, 0), (30, 31, 3)])
+        pad8(&mut buf);
+        let cov_off = buf.len() as u32;
+        buf[52..56].copy_from_slice(&cov_off.to_le_bytes());
+        let mut cov_data = Vec::new();
+        let off0 = cov_data.len() as u32;
+        for g in [5u16, 12, 40] {
+            cov_data.extend_from_slice(&g.to_le_bytes());
+        }
+        let off1 = cov_data.len() as u32;
+        for &(s, e, idx) in &[(10u16, 12u16, 0u16), (30, 31, 3)] {
+            cov_data.extend_from_slice(&s.to_le_bytes());
+            cov_data.extend_from_slice(&e.to_le_bytes());
+            cov_data.extend_from_slice(&idx.to_le_bytes());
+        }
+        pad8(&mut cov_data);
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        buf.extend_from_slice(&(cov_data.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&off0.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&3u32.to_le_bytes());
+        buf.extend_from_slice(&[LYTX_COVERAGE_KIND_LIST16, 0, 0, 0]);
+        buf.extend_from_slice(&off1.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        buf.extend_from_slice(&[LYTX_COVERAGE_KIND_RANGE16, 0, 0, 0]);
+        buf.extend_from_slice(&cov_data);
+
+        // Section 6: FastSubtables (1 gsub, 0 gpos, 8B payload)
+        pad8(&mut buf);
+        let fast_off = buf.len() as u32;
+        buf[64..68].copy_from_slice(&fast_off.to_le_bytes());
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        let mut fast = [0u8; BAKED_FAST_SUBTABLE_LEN];
+        fast[0] = FAST_KIND_SINGLE_SUBST1;
+        fast[2..4].copy_from_slice(&0u16.to_le_bytes());
+        fast[12..16].copy_from_slice(&(-3i32 as u32).to_le_bytes());
+        buf.extend_from_slice(&fast);
+        buf.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+
+        let lytx = Lytx::read(FontData::new(&buf)).expect("valid v3 LYTX");
+        assert_eq!(lytx.version(), LYTX_VERSION_3);
+        assert!(lytx.has_fast_subtables_v3());
+        assert_eq!(lytx.lookup_digest(true, 0), Some([0x1234_5678, 0, 0]));
+
+        let c0 = lytx.flat_coverage(0).unwrap();
+        assert_eq!(c0.get(5), Some(0));
+        assert_eq!(c0.get(12), Some(1));
+        assert_eq!(c0.get(40), Some(2));
+        assert_eq!(c0.get(13), None);
+
+        let c1 = lytx.flat_coverage(1).unwrap();
+        assert_eq!(c1.get(9), None);
+        assert_eq!(c1.get(10), Some(0));
+        assert_eq!(c1.get(12), Some(2));
+        assert_eq!(c1.get(30), Some(3));
+        assert_eq!(c1.get(31), Some(4));
+        assert_eq!(c1.get(32), None);
+
+        let fs = lytx.fast_subtable(true, 0).unwrap();
+        assert_eq!(fs.kind, FAST_KIND_SINGLE_SUBST1);
+        assert_eq!(fs.aux0 as i32, -3);
+        assert_eq!(lytx.fast_payload(0, 8).unwrap(), &[1, 2, 3, 4, 5, 6, 7, 8]);
+
+        // Malformed: mismatched fast subtable count
+        let mut bad = buf.clone();
+        bad[fast_off as usize..fast_off as usize + 4].copy_from_slice(&2u32.to_le_bytes());
+        assert!(Lytx::read(FontData::new(&bad)).is_err());
+
+        // Malformed: non-zero v3 reserved field
+        let mut bad = buf.clone();
+        bad[68..72].copy_from_slice(&1u32.to_le_bytes());
         assert!(Lytx::read(FontData::new(&bad)).is_err());
     }
 }
