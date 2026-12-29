@@ -46,6 +46,7 @@ pub mod hvar;
 pub mod jstf;
 pub mod kern;
 pub mod kerx;
+pub mod krnx;
 pub mod layout;
 pub mod loca;
 pub mod ltag;

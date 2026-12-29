@@ -316,6 +316,11 @@ pub trait TableProvider<'a> {
         self.expect_table()
     }
 
+    /// Reads the experimental `KRNX` zero-copy flat kerning & fused Latin table.
+    fn krnx(&self) -> Result<tables::krnx::Krnx<'a>, ReadError> {
+        self.expect_table()
+    }
+
     /// Reads the `DMAP` table (ISO/IEC 14496-22:2026).
     fn dmap(&self) -> Result<tables::cmap::Dmap<'a>, ReadError> {
         self.expect_table()

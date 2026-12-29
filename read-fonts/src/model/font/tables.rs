@@ -424,6 +424,10 @@ impl<'a> TableProvider<'a> for &'a Tables {
         self.load_table(self.lytx_state())
     }
 
+    fn krnx(&self) -> Result<tables::krnx::Krnx<'a>, ReadError> {
+        self.load_table(self.krnx_state())
+    }
+
     fn ankr(&self) -> Result<tables::ankr::Ankr<'a>, ReadError> {
         self.load_table(self.ankr_state())
     }
