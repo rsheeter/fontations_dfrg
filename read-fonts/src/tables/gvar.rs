@@ -5,7 +5,7 @@ include!("../../generated/generated_gvar.rs");
 
 mod deltas;
 
-pub use deltas::DeltaBuffers;
+pub use deltas::{resolve_tuple_simple_deltas_at_one, DeltaBuffers};
 
 use super::{
     glyf::{CompositeGlyphFlags, Glyf, Glyph, PointCoord},

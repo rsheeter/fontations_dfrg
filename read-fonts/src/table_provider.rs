@@ -316,6 +316,11 @@ pub trait TableProvider<'a> {
         self.expect_table()
     }
 
+    /// Reads the experimental `GLYX` zero-copy baked variable-outline table.
+    fn glyx(&self) -> Result<tables::glyx::Glyx<'a>, ReadError> {
+        self.expect_table()
+    }
+
     /// Reads the `DMAP` table (ISO/IEC 14496-22:2026).
     fn dmap(&self) -> Result<tables::cmap::Dmap<'a>, ReadError> {
         self.expect_table()

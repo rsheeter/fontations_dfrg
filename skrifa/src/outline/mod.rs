@@ -81,6 +81,7 @@
 pub mod autohint;
 pub(crate) mod cff;
 pub(crate) mod glyf;
+pub mod glyx;
 mod hint;
 mod metrics;
 mod unscaled;
