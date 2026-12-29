@@ -92,6 +92,8 @@ struct PerTableData<T> {
     ltag: T,
     /// Experimental zero-copy layout accelerator table.
     lytx: T,
+    /// Experimental zero-copy baked variable-outline table.
+    glyx: T,
     /// Mathematical typesetting table.
     math: T,
     /// Maximum profile table.
@@ -185,6 +187,7 @@ impl<T> PerTableData<T> {
         f(Tag::new(b"LOCA"), &mut self.loca_extended);
         f(Tag::new(b"ltag"), &mut self.ltag);
         f(Tag::new(b"LYTX"), &mut self.lytx);
+        f(Tag::new(b"GLYX"), &mut self.glyx);
         f(Tag::new(b"MATH"), &mut self.math);
         f(Tag::new(b"maxp"), &mut self.maxp);
         f(Tag::new(b"MAXP"), &mut self.maxp_extended);
@@ -390,6 +393,10 @@ trait TableDataProvider<'a> where Self: 'a {
 
     fn lytx(&self) -> Option<TableState<'a>> {
         self.table_state(Tag::new(b"LYTX"), &self.tables().lytx)
+    }
+
+    fn glyx(&self) -> Option<TableState<'a>> {
+        self.table_state(Tag::new(b"GLYX"), &self.tables().glyx)
     }
 
     fn math(&self) -> Option<TableState<'a>> {
@@ -1136,6 +1143,19 @@ impl Tables {
             TableSource::None => None,
             TableSource::Blob(blob) => blob.lytx(),
             TableSource::Function(func) => func.lytx(),
+        }
+    }
+
+    /// Experimental zero-copy `GLYX` baked variable-outline table data.
+    pub fn glyx_data(&self) -> Option<&'_ [u8]> {
+        self.glyx_state().map(|state| state.data)
+    }
+
+    fn glyx_state(&self) -> Option<TableState<'_>> {
+        match &self.0 {
+            TableSource::None => None,
+            TableSource::Blob(blob) => blob.glyx(),
+            TableSource::Function(func) => func.glyx(),
         }
     }
 

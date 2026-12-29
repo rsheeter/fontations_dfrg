@@ -35,6 +35,7 @@ pub mod fvar;
 pub mod gasp;
 pub mod gdef;
 pub mod glyf;
+pub mod glyx;
 pub mod gpos;
 pub mod gsub;
 pub mod gvar;

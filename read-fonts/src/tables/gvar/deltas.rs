@@ -303,6 +303,40 @@ impl GlyphVariationData<'_> {
     }
 }
 
+/// Resolves a single `gvar` tuple's deltas for a simple glyph at unit scalar
+/// (`Fixed::ONE`), including IUP interpolation for sparse tuples.
+///
+/// Used by the experimental `GLYX` baker to pre-resolve IUP offline using the
+/// exact same fixed-point interpolation logic as [`GlyphVariationData::simple_deltas`].
+pub fn resolve_tuple_simple_deltas_at_one(
+    tuple: &TupleVariation<'_, GlyphDelta>,
+    points: &[Point<i32>],
+    flags: &mut [PointFlags],
+    contours: &[u16],
+    buffers: &mut DeltaBuffers<'_, Fixed>,
+) -> Result<(), ReadError> {
+    check_simple_buffers(points, flags, buffers)?;
+    let DeltaBuffers { deltas, iup } = buffers;
+    zero(deltas);
+    if tuple.has_deltas_for_all_points() {
+        tuple.accumulate_dense_deltas(deltas, Fixed::ONE)?;
+    } else {
+        for (point, iup_point) in points.iter().zip(&mut iup[..]) {
+            *iup_point = point.map(Fixed::from);
+        }
+        for flag in flags.iter_mut() {
+            flag.clear_marker(PointMarker::HAS_DELTA);
+        }
+        tuple.accumulate_sparse_deltas(iup, flags, Fixed::ONE)?;
+        interpolate_deltas(points, flags, contours, &mut iup[..])
+            .ok_or(ReadError::OutOfBounds)?;
+        for ((delta, point), iup_point) in deltas.iter_mut().zip(points).zip(iup.iter()) {
+            *delta = *iup_point - point.map(Fixed::from);
+        }
+    }
+    Ok(())
+}
+
 /// The buffer requirements shared by both entry points to simple glyph
 /// processing.
 ///
