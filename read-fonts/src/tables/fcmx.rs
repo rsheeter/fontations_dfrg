@@ -1,20 +1,16 @@
-//! Experimental `FMTX` (standalone flat horizontal metrics + flat `HVAR`) and
-//! `FCMX` (fused flat `cmap` + `hmtx` + `GDEF` + flat `HVAR`) zero-copy tables.
+//! Experimental `FCMX` (fused flat `cmap` + `hmtx` + `GDEF` + optional flat `HVAR`)
+//! zero-copy table for Experiment 5b.
 //!
 //! All sections are 8-byte aligned, native little-endian, and validated at load
-//! time with zero heap allocation.
+//! time with zero heap allocation. The flat variable-font advance delta section
+//! (`FlatVarSection`) is emitted only for variable fonts (0 bytes on static fonts).
 
 use crate::{FontData, FontRead, ReadArgs, ReadError, TopLevelTable};
 use types::{F2Dot14, F48Dot16, Fixed, GlyphId, Tag};
 use yoke::Yokeable;
 
-/// Table version supported by both `FMTX` and `FCMX`.
-pub const FLAT_METRICS_VERSION: u16 = 1;
-
-/// `FMTX` flag: per-glyph `i16` left side bearings array is present.
-pub const FMTX_FLAG_HAS_LSB: u16 = 1 << 0;
-/// `FMTX` flag: flat little-endian `HVAR` variation section is present.
-pub const FMTX_FLAG_HAS_VAR: u16 = 1 << 1;
+/// Table version supported by `FCMX`.
+pub const FCMX_VERSION: u16 = 1;
 
 /// `FCMX` flag: BMP page directory uses `u32` entries instead of `u16`.
 pub const FCMX_FLAG_U32_DIR: u16 = 1 << 0;
@@ -45,8 +41,9 @@ fn read_u64_le(bytes: &[u8], off: usize) -> Result<u64, ReadError> {
     ]))
 }
 
-/// Zero-copy little-endian flat `HVAR` delta section shared by `FMTX` and `FCMX`.
+/// Zero-copy little-endian flat `HVAR` advance delta section inside `FCMX`.
 ///
+/// Emitted only for variable fonts with `HVAR` (zero bytes on static fonts).
 /// Replaces big-endian `DeltaSetIndexMap` bit-unpacking and `ItemVariationData`
 /// outer/inner indirection with:
 /// - `regions`: `region_count * axis_count * 6` bytes of LE `(start, peak, end)` `F2Dot14` bits
@@ -94,13 +91,28 @@ impl<'a> FlatVarSection<'a> {
             .ok_or(ReadError::MalformedData("FlatVarSection entries overflow"))?;
 
         let regions_bytes = bytes
-            .get(regions_offset..regions_offset.checked_add(regions_len).ok_or(ReadError::OutOfBounds)?)
+            .get(
+                regions_offset
+                    ..regions_offset
+                        .checked_add(regions_len)
+                        .ok_or(ReadError::OutOfBounds)?,
+            )
             .ok_or(ReadError::OutOfBounds)?;
         let descs_bytes = bytes
-            .get(descs_offset..descs_offset.checked_add(descs_len).ok_or(ReadError::OutOfBounds)?)
+            .get(
+                descs_offset
+                    ..descs_offset
+                        .checked_add(descs_len)
+                        .ok_or(ReadError::OutOfBounds)?,
+            )
             .ok_or(ReadError::OutOfBounds)?;
         let entries_bytes = bytes
-            .get(entries_offset..entries_offset.checked_add(entries_len).ok_or(ReadError::OutOfBounds)?)
+            .get(
+                entries_offset
+                    ..entries_offset
+                        .checked_add(entries_len)
+                        .ok_or(ReadError::OutOfBounds)?,
+            )
             .ok_or(ReadError::OutOfBounds)?;
 
         // Validate every glyph descriptor is within entries bounds.
@@ -249,167 +261,7 @@ impl<'a> FlatVarSection<'a> {
     }
 }
 
-/// Standalone zero-copy flat horizontal metrics table (`FMTX`).
-#[derive(Clone, Copy, Debug, Yokeable)]
-pub struct Fmtx<'a> {
-    num_glyphs: u32,
-    advances_bytes: &'a [u8],
-    lsb_bytes: Option<&'a [u8]>,
-    var: Option<FlatVarSection<'a>>,
-}
-
-impl TopLevelTable for Fmtx<'_> {
-    const TAG: Tag = Tag::new(b"FMTX");
-}
-
-impl ReadArgs for Fmtx<'_> {
-    type Args = ();
-}
-
-impl<'a> FontRead<'a> for Fmtx<'a> {
-    fn read_with_args(data: FontData<'a>, _args: ()) -> Result<Self, ReadError> {
-        Self::read(data)
-    }
-
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let bytes = data.as_bytes();
-        if bytes.len() < 32 {
-            return Err(ReadError::OutOfBounds);
-        }
-        let version = read_u16_le(bytes, 0)?;
-        if version != FLAT_METRICS_VERSION {
-            return Err(ReadError::InvalidFormat(i64::from(version)));
-        }
-        let flags = read_u16_le(bytes, 2)?;
-        if flags & !(FMTX_FLAG_HAS_LSB | FMTX_FLAG_HAS_VAR) != 0 {
-            return Err(ReadError::MalformedData("FMTX unknown flags"));
-        }
-        let num_glyphs = read_u32_le(bytes, 4)?;
-        let advances_offset = read_u32_le(bytes, 8)? as usize;
-        let lsb_offset = read_u32_le(bytes, 12)? as usize;
-        let var_offset = read_u32_le(bytes, 16)? as usize;
-        let var_len = read_u32_le(bytes, 20)? as usize;
-        let reserved = read_u64_le(bytes, 24)?;
-        if reserved != 0 {
-            return Err(ReadError::MalformedData("FMTX reserved field must be 0"));
-        }
-
-        let adv_len = (num_glyphs as usize)
-            .checked_mul(2)
-            .ok_or(ReadError::MalformedData("FMTX num_glyphs overflow"))?;
-        let advances_bytes = bytes
-            .get(
-                advances_offset
-                    ..advances_offset
-                        .checked_add(adv_len)
-                        .ok_or(ReadError::OutOfBounds)?,
-            )
-            .ok_or(ReadError::OutOfBounds)?;
-
-        let lsb_bytes = if (flags & FMTX_FLAG_HAS_LSB) != 0 {
-            Some(
-                bytes
-                    .get(
-                        lsb_offset
-                            ..lsb_offset
-                                .checked_add(adv_len)
-                                .ok_or(ReadError::OutOfBounds)?,
-                    )
-                    .ok_or(ReadError::OutOfBounds)?,
-            )
-        } else {
-            None
-        };
-
-        let var = if (flags & FMTX_FLAG_HAS_VAR) != 0 {
-            let var_slice = bytes
-                .get(
-                    var_offset
-                        ..var_offset
-                            .checked_add(var_len)
-                            .ok_or(ReadError::OutOfBounds)?,
-                )
-                .ok_or(ReadError::OutOfBounds)?;
-            Some(FlatVarSection::parse(var_slice, num_glyphs)?)
-        } else {
-            None
-        };
-
-        Ok(Self {
-            num_glyphs,
-            advances_bytes,
-            lsb_bytes,
-            var,
-        })
-    }
-}
-
-impl<'a> Fmtx<'a> {
-    /// Total number of glyphs covered by the flat array.
-    #[inline(always)]
-    pub fn num_glyphs(&self) -> u32 {
-        self.num_glyphs
-    }
-
-    /// Raw little-endian `u16` advances slice (`num_glyphs * 2` bytes).
-    #[inline(always)]
-    pub fn advances_bytes(&self) -> &'a [u8] {
-        self.advances_bytes
-    }
-
-    /// Optional raw little-endian `i16` left side bearings slice.
-    #[inline(always)]
-    pub fn lsb_bytes(&self) -> Option<&'a [u8]> {
-        self.lsb_bytes
-    }
-
-    /// Optional flat `HVAR` variation section.
-    #[inline(always)]
-    pub fn var_section(&self) -> Option<FlatVarSection<'a>> {
-        self.var
-    }
-
-    /// Returns the unvaried horizontal advance width in font units (0 if out of range).
-    #[inline(always)]
-    pub fn advance(&self, glyph_id: GlyphId) -> u16 {
-        let off = (glyph_id.to_u32() as usize).wrapping_mul(2);
-        if let Some(pair) = self.advances_bytes.get(off..off + 2) {
-            u16::from_le_bytes([pair[0], pair[1]])
-        } else {
-            0
-        }
-    }
-
-    /// Returns the unvaried left side bearing in font units, if stored.
-    #[inline(always)]
-    pub fn side_bearing(&self, glyph_id: GlyphId) -> Option<i16> {
-        let lsb = self.lsb_bytes?;
-        let off = (glyph_id.to_u32() as usize).wrapping_mul(2);
-        let pair = lsb.get(off..off + 2)?;
-        Some(i16::from_le_bytes([pair[0], pair[1]]))
-    }
-
-    /// Returns the varied horizontal advance width in exact `F48Dot16` font units,
-    /// clamped to `>= 0` (matching `GlyphMetricRecords::run_varied`).
-    #[inline(always)]
-    pub fn advance_varied(&self, glyph_id: GlyphId, scalars: &[Fixed]) -> F48Dot16 {
-        let gid = glyph_id.to_u32();
-        if gid >= self.num_glyphs {
-            return F48Dot16::ZERO;
-        }
-        let off = (gid as usize) * 2;
-        let base = u16::from_le_bytes([self.advances_bytes[off], self.advances_bytes[off + 1]]);
-        let base_fx = F48Dot16::from_i32(i32::from(base));
-        if let Some(var) = self.var {
-            let delta = var.advance_delta(glyph_id, scalars);
-            base_fx.saturating_add(delta).max(F48Dot16::ZERO)
-        } else {
-            base_fx
-        }
-    }
-}
-
-/// Fused zero-copy flat `cmap` + `hmtx` (+ `HVAR`) + `GDEF` table (`FCMX`).
+/// Fused zero-copy flat `cmap` + `hmtx` (+ optional flat `HVAR`) + `GDEF` table (`FCMX`).
 #[derive(Clone, Copy, Debug, Yokeable)]
 pub struct Fcmx<'a> {
     num_glyphs: u32,
@@ -446,7 +298,7 @@ impl<'a> FontRead<'a> for Fcmx<'a> {
             return Err(ReadError::OutOfBounds);
         }
         let version = read_u16_le(bytes, 0)?;
-        if version != FLAT_METRICS_VERSION {
+        if version != FCMX_VERSION {
             return Err(ReadError::InvalidFormat(i64::from(version)));
         }
         let flags = read_u16_le(bytes, 2)?;
@@ -757,6 +609,15 @@ impl<'a> Fcmx<'a> {
         } else {
             0
         }
+    }
+
+    /// Returns the unvaried left side bearing in font units, if stored.
+    #[inline(always)]
+    pub fn side_bearing(&self, glyph_id: GlyphId) -> Option<i16> {
+        let lsb = self.lsb_bytes?;
+        let off = (glyph_id.to_u32() as usize).wrapping_mul(2);
+        let pair = lsb.get(off..off + 2)?;
+        Some(i16::from_le_bytes([pair[0], pair[1]]))
     }
 
     /// Returns the precomputed HarfRust `GDEF` glyph properties for `glyph_id`.

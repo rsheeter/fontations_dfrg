@@ -311,13 +311,8 @@ pub trait TableProvider<'a> {
         self.expect_table()
     }
 
-    /// Reads the experimental `FMTX` flat horizontal metrics table.
-    fn fmtx(&self) -> Result<tables::fmtx::Fmtx<'a>, ReadError> {
-        self.expect_table()
-    }
-
-    /// Reads the experimental `FCMX` fused flat cmap + metrics + GDEF table.
-    fn fcmx(&self) -> Result<tables::fmtx::Fcmx<'a>, ReadError> {
+    /// Reads the experimental `FCMX` fused flat cmap + metrics + GDEF (+ optional flat HVAR) table.
+    fn fcmx(&self) -> Result<tables::fcmx::Fcmx<'a>, ReadError> {
         self.expect_table()
     }
 

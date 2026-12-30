@@ -24,7 +24,7 @@ pub mod cff;
 pub mod cff2;
 pub mod cmap;
 pub mod cmpt;
-pub mod fmtx;
+pub mod fcmx;
 pub mod colr;
 pub mod cpal;
 pub mod cvar;

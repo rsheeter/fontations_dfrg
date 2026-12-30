@@ -396,11 +396,7 @@ impl<'a> TableProvider<'a> for &'a Tables {
         self.load_table(self.cmpt_state())
     }
 
-    fn fmtx(&self) -> Result<tables::fmtx::Fmtx<'a>, ReadError> {
-        self.load_table(self.fmtx_state())
-    }
-
-    fn fcmx(&self) -> Result<tables::fmtx::Fcmx<'a>, ReadError> {
+    fn fcmx(&self) -> Result<tables::fcmx::Fcmx<'a>, ReadError> {
         self.load_table(self.fcmx_state())
     }
 

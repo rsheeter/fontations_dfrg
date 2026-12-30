@@ -60,7 +60,7 @@ use crate::{
 use alloc::{boxed::Box, sync::Arc};
 pub(crate) use cache::ColrTables;
 use cache::{
-    CbdtTables, Cff2Font, CffFont, CmptTable, CpalTable, EbdtTables, FcmxTable, FmtxTable,
+    CbdtTables, Cff2Font, CffFont, CmptTable, CpalTable, EbdtTables, FcmxTable,
     GlyfLoca, GvarTable,
     HvarTable, MetricsTable, SbixTable, TableCache, VorgTable, VvarTable,
 };
@@ -298,30 +298,19 @@ impl Font {
         self.shared().cmpt()
     }
 
-    /// Returns the validated zero-copy `FMTX` flat horizontal metrics table, if present.
+    /// Returns the validated zero-copy `FCMX` fused flat cmap+metrics+GDEF (+ optional flat HVAR) table, if present.
     #[inline]
-    pub fn fmtx(&self) -> Option<&crate::tables::fmtx::Fmtx<'_>> {
-        self.shared().fmtx()
-    }
-
-    /// Returns the validated zero-copy `FCMX` fused flat cmap+metrics+GDEF table, if present.
-    #[inline]
-    pub fn fcmx(&self) -> Option<&crate::tables::fmtx::Fcmx<'_>> {
+    pub fn fcmx(&self) -> Option<&crate::tables::fcmx::Fcmx<'_>> {
         self.shared().fcmx()
     }
 
-    /// Returns the flat `FMTX`/`FCMX` variation region scalars at this location, computed once.
+    /// Returns the flat `FCMX` variation region scalars at this location, computed once.
     #[inline]
-    pub fn fmtx_scalars(&self) -> &[Fixed] {
+    pub fn fcmx_scalars(&self) -> &[Fixed] {
         self.location_scalars(
-            |sfnt| &sfnt.fmtx_scalars,
+            |sfnt| &sfnt.fcmx_scalars,
             |varied| {
-                let var = varied
-                    .font
-                    .fcmx()
-                    .and_then(|f| f.var_section())
-                    .or_else(|| varied.font.fmtx().and_then(|f| f.var_section()));
-                let Some(var) = var else {
+                let Some(var) = varied.font.fcmx().and_then(|f| f.var_section()) else {
                     return Box::new([]);
                 };
                 let mut out = vec![Fixed::ZERO; var.region_count()];
@@ -942,7 +931,7 @@ impl InstanceBuilder {
                 location: SfntLocation::new(),
                 gvar_scalars: Once::new(),
                 hvar_scalars: Once::new(),
-                fmtx_scalars: Once::new(),
+                fcmx_scalars: Once::new(),
                 colr_scalars: Once::new(),
                 vvar_scalars: Once::new(),
             }),
@@ -1301,22 +1290,9 @@ impl SharedFont {
             .as_ref()
     }
 
-    /// Returns the validated `FMTX` table, parsed once for the font.
-    #[inline]
-    pub(super) fn fmtx(&self) -> Option<&crate::tables::fmtx::Fmtx<'_>> {
-        let sfnt = self.sfnt()?;
-        sfnt.fmtx
-            .get_or_init(|| {
-                TableCache::read(sfnt.tables.clone(), |tables| FmtxTable::read(&tables))
-            })
-            .get()
-            .0
-            .as_ref()
-    }
-
     /// Returns the validated `FCMX` table, parsed once for the font.
     #[inline]
-    pub(super) fn fcmx(&self) -> Option<&crate::tables::fmtx::Fcmx<'_>> {
+    pub(super) fn fcmx(&self) -> Option<&crate::tables::fcmx::Fcmx<'_>> {
         let sfnt = self.sfnt()?;
         sfnt.fcmx
             .get_or_init(|| {
@@ -1748,8 +1724,6 @@ pub(super) struct SfntCaches {
     charmap: Once<TableCache<SfntUnicodeCharmap<'static>>>,
     // Validated zero-copy `CMPT` table, when present.
     cmpt: Once<TableCache<CmptTable<'static>>>,
-    // Validated zero-copy `FMTX` table, when present.
-    fmtx: Once<TableCache<FmtxTable<'static>>>,
     // Validated zero-copy `FCMX` table, when present.
     fcmx: Once<TableCache<FcmxTable<'static>>>,
     // Only clients selecting a charmap pay for the dense record array.
@@ -1781,7 +1755,6 @@ impl SfntCaches {
             vorg: Once::new(),
             charmap: Once::new(),
             cmpt: Once::new(),
-            fmtx: Once::new(),
             fcmx: Once::new(),
             encodings: Once::new(),
         }
@@ -1871,7 +1844,7 @@ struct VariedSfnt {
     // state deltas by region. The default location needs none.
     gvar_scalars: Once<Box<[Fixed]>>,
     hvar_scalars: Once<Box<[Fixed]>>,
-    fmtx_scalars: Once<Box<[Fixed]>>,
+    fcmx_scalars: Once<Box<[Fixed]>>,
     vvar_scalars: Once<Box<[Fixed]>>,
     colr_scalars: Once<Box<[Fixed]>>,
 }

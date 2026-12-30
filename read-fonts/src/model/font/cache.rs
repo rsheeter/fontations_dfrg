@@ -17,7 +17,7 @@ use crate::tables::{
     cbdt::Cbdt,
     cblc::Cblc,
     cmpt::Cmpt,
-    fmtx::{Fcmx, Fmtx},
+    fcmx::Fcmx,
     colr::Colr,
     cpal::Cpal,
     ebdt::Ebdt,
@@ -166,15 +166,6 @@ pub(crate) struct CmptTable<'a>(pub(crate) Option<Cmpt<'a>>);
 impl<'a> CmptTable<'a> {
     pub(crate) fn read(tables: &impl TableProvider<'a>) -> Self {
         Self(tables.cmpt().ok())
-    }
-}
-
-#[derive(Clone, Default, Yokeable)]
-pub(crate) struct FmtxTable<'a>(pub(crate) Option<Fmtx<'a>>);
-
-impl<'a> FmtxTable<'a> {
-    pub(crate) fn read(tables: &impl TableProvider<'a>) -> Self {
-        Self(tables.fmtx().ok())
     }
 }
 
